@@ -1,0 +1,84 @@
+{
+  "router": {
+    "x_m": 0.0,
+    "y_m": 0.0,
+    "label": "Wi-Fi Router (Origin)"
+  },
+  "client": {
+    "x_m": 0.0,
+    "y_m": 12.0,
+    "label": "Fixed Client Position"
+  },
+  "positions": {
+    "P1": {
+      "distance_m": 5.2,
+      "direction": "S",
+      "walls_to_router": 0,
+      "walls_to_client": 1,
+      "label": "P1 (5.2m South)"
+    },
+    "P2": {
+      "distance_m": 2.6,
+      "direction": "S",
+      "walls_to_router": 0,
+      "walls_to_client": 1,
+      "label": "P2 (2.6m South)"
+    },
+    "P3": {
+      "distance_m": 3.3,
+      "direction": "E",
+      "walls_to_router": 0,
+      "walls_to_client": 1,
+      "label": "P3 (3.3m East)"
+    },
+    "P4": {
+      "distance_m": 5.1,
+      "direction": "SE",
+      "walls_to_router": 0,
+      "walls_to_client": 1,
+      "label": "P4 (5.1m South-East)"
+    },
+    "P5": {
+      "distance_m": 5.1,
+      "direction": "NE",
+      "walls_to_router": 0,
+      "walls_to_client": 1,
+      "label": "P5 (5.1m North-East)"
+    },
+    "P6": {
+      "distance_m": 2.6,
+      "direction": "N",
+      "walls_to_router": 0,
+      "walls_to_client": 1,
+      "label": "P6 (2.6m North)"
+    },
+    "P7": {
+      "distance_m": 5.2,
+      "direction": "N",
+      "walls_to_router": 0,
+      "walls_to_client": 1,
+      "label": "P7 (5.2m North)"
+    },
+    "P8": {
+      "distance_m": 7.8,
+      "direction": "N",
+      "walls_to_router": 0,
+      "walls_to_client": 1,
+      "label": "P8 (7.8m North)"
+    },
+    "P9": {
+      "distance_m": 5.1,
+      "direction": "NW",
+      "walls_to_router": 0,
+      "walls_to_client": 1,
+      "label": "P9 (5.1m North-West)"
+    },
+    "P10": {
+      "distance_m": 3.3,
+      "direction": "W",
+      "walls_to_router": 0,
+      "walls_to_client": 1,
+      "label": "P10 (3.3m West)"
+    }
+  }
+}

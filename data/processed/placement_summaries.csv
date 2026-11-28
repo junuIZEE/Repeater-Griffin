@@ -1,0 +1,11 @@
+summary_timestamp,run_id,rank,candidate_position,is_available,median_upload_mbps,median_download_mbps,score_mbps,median_rtt_ms,median_packet_loss_pct,max_packet_loss_pct,upload_runs,download_runs,ping_runs,tie_broken_by_rtt,status,notes
+2026-11-28T10:52:36+00:00,run_20261128_105236,1,P1,True,221.760,238.137,221.760,3.947,0.000,0.000,66,66,22,False,available,
+2026-11-28T10:52:36+00:00,run_20261128_105236,2,P2,True,145.214,162.839,145.214,3.480,0.000,0.000,57,57,19,False,available,
+2026-11-28T10:52:36+00:00,run_20261128_105236,3,P6,True,128.153,151.356,128.153,4.207,0.000,0.000,60,60,20,False,available,
+2026-11-28T10:52:36+00:00,run_20261128_105236,4,P3,True,99.047,77.525,77.525,4.283,0.000,0.000,60,60,20,False,available,
+2026-11-28T10:52:36+00:00,run_20261128_105236,5,P5,True,61.845,69.077,61.845,4.485,0.000,0.000,57,57,19,True,available,"Score within 10.0% tie band (P5, P10); ordered by lower median RTT."
+2026-11-28T10:52:36+00:00,run_20261128_105236,6,P10,True,56.162,109.233,56.162,5.487,0.000,100.000,60,60,20,True,available,"Score within 10.0% tie band (P5, P10); ordered by lower median RTT."
+2026-11-28T10:52:36+00:00,run_20261128_105236,7,P4,True,83.665,47.687,47.687,4.575,0.000,0.000,54,54,18,True,available,"Score within 10.0% tie band (P4, P8); ordered by lower median RTT."
+2026-11-28T10:52:36+00:00,run_20261128_105236,8,P8,True,47.797,90.981,47.797,4.805,0.000,20.000,57,57,19,True,available,"Score within 10.0% tie band (P4, P8); ordered by lower median RTT."
+2026-11-28T10:52:36+00:00,run_20261128_105236,9,P7,True,26.963,44.499,26.963,5.835,0.000,10.000,66,66,22,False,available,
+2026-11-28T10:52:36+00:00,run_20261128_105236,10,P9,True,23.987,70.673,23.987,5.785,0.000,100.000,57,57,19,False,available,
