@@ -29,6 +29,7 @@ from dashboard.components import (
 )
 from hotspot.manager import HotspotManager
 from measurement.runner import PositionExperimentResult, run_position_experiment
+from placement.model import apply_model, load_model
 from placement.ranker import PlacementReport, rank_from_raw_records
 from storage.csv_handler import (
     RawMeasurementRecord,
@@ -435,6 +436,9 @@ class RepeaterGriffinApp:
             required_repetitions=self.settings.iperf3.repetitions,
             layout=layout,
         )
+        model = load_model(self.settings.model_path)
+        if model is not None:
+            apply_model(report, records, model)
         self._latest_report = report
         self.ranking_frame.update_report(report)
         append_processed_summary(self.settings.summary_csv_path, report.ranked_positions)

@@ -99,6 +99,10 @@ class AppSettings:
     def summary_csv_path(self) -> Path:
         return self.processed_data_path / self.paths.summary_csv_filename
 
+    @property
+    def model_path(self) -> Path:
+        return self.processed_data_path / "placement_model.json"
+
     def ensure_directories(self) -> None:
         """Create configured output directories if they do not exist."""
         for directory in (

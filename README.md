@@ -6,7 +6,7 @@ Repeater Griffin is a Computer Networks semester project targeting Windows 11. I
 
 `Router → Repeater Laptop (Wi-Fi) → Windows Mobile Hotspot → Client`
 
-Rather than relying on upstream RSSI alone, Repeater Griffin measures TCP upload/download throughput (`iperf3`), round-trip time (`ping`), and packet loss across repeated trials, persists raw experiment data to CSV, ranks tested candidate locations using bottleneck median throughput with RTT tie-breaking, and visualizes comparisons in a Tkinter + Matplotlib desktop dashboard.
+Rather than relying on upstream RSSI alone, Repeater Griffin measures TCP upload/download throughput (`iperf3`), round-trip time (`ping`), and packet loss across repeated trials, persists raw experiment data to CSV, ranks tested candidate locations using bottleneck median throughput with RTT tie-breaking, predicts how likely each tested location is to be the true best placement (and the throughput to expect there) with a model trained on repeated sessions, and visualizes comparisons in a Tkinter + Matplotlib desktop dashboard.
 
 ---
 
@@ -33,7 +33,8 @@ repeater-griffin/
 │   │   └── runner.py
 │   ├── placement/
 │   │   ├── __init__.py
-│   │   └── ranker.py
+│   │   ├── ranker.py
+│   │   └── model.py
 │   ├── storage/
 │   │   ├── __init__.py
 │   │   └── csv_handler.py
@@ -51,7 +52,8 @@ repeater-griffin/
 │   ├── conftest.py
 │   ├── test_throughput.py
 │   ├── test_latency.py
-│   └── test_ranker.py
+│   ├── test_ranker.py
+│   └── test_model.py
 ├── data/
 │   ├── raw/
 │   └── processed/
@@ -159,6 +161,11 @@ Recompute placement rankings and regenerate graphs from existing CSV measurement
 python scripts/run_client.py --rank-only
 ```
 
+Retrain the placement model on the raw CSV (needs at least 10 repeat sessions, e.g. two full rounds of 10 positions; a model trained on the bundled sample data ships in `data/processed/placement_model.json`):
+```powershell
+python scripts/run_client.py --train
+```
+
 ### 4. Run Unit Tests
 
 ```powershell
@@ -177,6 +184,25 @@ For each tested candidate position:
 5. If positions are within `tie_threshold_pct` (`10.0%` in `config/settings.json`) of a tie-group leader's score, break ties using lower median RTT (`ms`).
 6. Mark disconnected or incomplete positions as `unavailable` and preserve packet-loss percentages for reporting.
 7. Limit recommendations strictly to the tested candidate positions (no claim of global optimality).
+
+## Trained Placement Model (Prediction)
+
+`--train` learns, from every measurement session in `data/raw/raw_measurements.csv`, how much a position's
+session bottleneck `min(median upload, median download)` varies from one session to the next
+(`session_sigma_log`, the standard deviation of ln Mbps). The ranking in both the CLI and the dashboard then adds:
+
+- **P(best)**: probability that each tested position is truly the best placement (Monte Carlo over each
+  position's score with standard error `sigma / sqrt(sessions)`).
+- **Next 80% range**: bottleneck throughput a new session at that position should deliver.
+- A recommendation sentence that flags positions too close to call (P(best) ≥ 5%) and asks for re-measurement.
+
+Trained on the bundled sample data (198 sessions, 10 positions): `sigma = 0.246`, and the 80% range covers 79.8%
+of held-out sessions. Prediction: **P1 (5.2 m South) is the best placement with ~100% probability; a new session
+there should deliver 161–306 Mbps.** `--train` refuses fewer than 10 repeat sessions (sessions beyond the first at
+each position), because a sigma learned from a handful of sessions makes P(best) overconfident.
+
+Floorplan geometry (distance/direction) was evaluated as a predictor for *untested* spots and rejected: in
+leave-one-position-out validation it was barely better than guessing the average (see `improvements.md`).
 
 ---
 

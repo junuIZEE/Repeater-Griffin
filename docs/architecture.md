@@ -32,6 +32,7 @@ Because end-to-end client performance depends on **both** the upstream link (Rou
 | `src/measurement/packet_loss.py` | Parses ping summary/reply lines to calculate numeric packet-loss percentages and reuses `LatencyResult` so `ping` is never executed twice per trial. |
 | `src/measurement/runner.py` | Coordinates `N` upload runs, `N` download runs, and 1 ping test per candidate position, appending each record immediately to CSV with cancellation and progress callbacks. |
 | `src/storage/csv_handler.py` | Appends raw measurements (`data/raw/raw_measurements.csv`) and processed summaries (`data/processed/placement_summaries.csv`) without overwriting existing records. |
+| `src/placement/model.py` | Trains the session-noise model (`--train`), saves/loads `data/processed/placement_model.json`, and adds P(best), sessions and an 80% next-session throughput range to each ranked position plus the recommendation. |
 | `src/placement/ranker.py` | Aggregates per-position measurements, computes median upload/download throughput and `score = min(median_upload, median_download)`, applies the configurable RTT tie-breaker (`10.0%` in `config/settings.json`), marks disconnected/incomplete positions unavailable, and preserves packet loss. |
 | `src/dashboard/charts.py` | Generates five Matplotlib comparison charts (Upload, Download, RTT, Placement Ranking, and Router Placement Map) for Tkinter embedding and PNG export under `results/graphs/`. |
 | `src/dashboard/components.py` & `app.py` | Tkinter desktop UI running long measurements on background `threading.Thread` workers and dispatching updates via `queue.Queue` + `root.after()`. |
@@ -48,3 +49,14 @@ For each candidate position $P_i$:
 5. Available positions are sorted descending by $\text{score}_i$. Positions within `tie_threshold_pct` (`10.0%` in `config/settings.json`) of a tie-group leader's score are grouped and ordered by lower median RTT ($\text{median\_rtt}_i$), with lower median packet loss as secondary tie-breaker.
 6. Recommendations explicitly apply **only** to the candidate positions evaluated and never claim global optimality.
 
+## 4. Trained Placement Model
+
+1. Group successful runs by position and session (`experiment_id`); a session's bottleneck is
+   $b = \min(\text{median upload}, \text{median download})$.
+2. Train: $\sigma$ = pooled within-position standard deviation of $\ln b$ (sessions, not runs, are the
+   independent samples: runs inside one session share its radio conditions). Training requires at least
+   10 repeat sessions ($\sum_i (n_i - 1) \ge 10$).
+3. Predict for each available position with score $s_i$ and $n_i$ sessions:
+   - P(best) = share of Monte Carlo draws in which $\ln s_i + \mathcal{N}(0, \sigma^2/n_i)$ is the largest.
+   - 80% next-session range = $s_i \cdot e^{\pm 1.2816\,\sigma\sqrt{1 + 1/n_i}}$.
+4. Positions other than the recommended one with P(best) ≥ 5% are reported as too close to call.
