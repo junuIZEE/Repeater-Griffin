@@ -15,6 +15,7 @@ if str(SRC_DIR) not in sys.path:
 from dashboard.charts import MATPLOTLIB_AVAILABLE, save_all_charts  # noqa: E402
 from hotspot.manager import check_hotspot_status  # noqa: E402
 from measurement.runner import run_position_experiment  # noqa: E402
+from placement.model import apply_model, load_model, save_model, train_model  # noqa: E402
 from placement.ranker import PlacementReport, rank_from_raw_records  # noqa: E402
 from storage.csv_handler import append_processed_summary, load_raw_measurements  # noqa: E402
 from utils.config import DEFAULT_SETTINGS_PATH, load_settings  # noqa: E402
@@ -73,13 +74,21 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Skip live tests; compute rankings and graphs from existing raw CSV data.",
     )
+    parser.add_argument(
+        "--train",
+        action="store_true",
+        help="Train the placement model on the raw CSV (needs >= 10 repeat sessions) and save it.",
+    )
     return parser.parse_args(argv)
 
 
 def _print_report(report: PlacementReport) -> None:
     print("\n=== Placement Ranking Report ===")
-    print(f"{'Rank':<6} {'Pos':<6} {'Dist(m)':>8} {'Dir':<5} {'Med Up':>10} {'Med Down':>10} {'Score':>10} {'Med RTT':>10} {'Loss %':>8}  Status")
-    print("-" * 93)
+    print(
+        f"{'Rank':<6} {'Pos':<6} {'Dist(m)':>8} {'Dir':<5} {'Med Up':>10} {'Med Down':>10} {'Score':>10} "
+        f"{'Med RTT':>10} {'Loss %':>8} {'Sess':>5} {'P(best)':>8} {'Next 80% (Mbps)':>16}  Status"
+    )
+    print("-" * 125)
     for ev in report.ranked_positions:
         rank_s = f"#{ev.rank}" if ev.rank is not None else "-"
         dist_s = f"{ev.distance_from_router_m:.1f}" if ev.distance_from_router_m is not None else "-"
@@ -89,9 +98,16 @@ def _print_report(report: PlacementReport) -> None:
         score_s = f"{ev.score_mbps:.2f}" if ev.score_mbps is not None else "-"
         rtt_s = f"{ev.median_rtt_ms:.2f}" if ev.median_rtt_ms is not None else "-"
         loss_s = f"{ev.median_packet_loss_pct:.2f}" if ev.median_packet_loss_pct is not None else "-"
+        sess_s = str(ev.session_count) if ev.session_count else "-"
+        p_best_s = f"{ev.p_best:.0%}" if ev.p_best is not None else "-"
+        range_s = (
+            f"{ev.predicted_low_mbps:.0f}-{ev.predicted_high_mbps:.0f}"
+            if ev.predicted_low_mbps is not None and ev.predicted_high_mbps is not None
+            else "-"
+        )
         print(
             f"{rank_s:<6} {ev.candidate_position:<6} {dist_s:>8} {dir_s:<5} {up_s:>10} {down_s:>10} "
-            f"{score_s:>10} {rtt_s:>10} {loss_s:>8}  {ev.status}"
+            f"{score_s:>10} {rtt_s:>10} {loss_s:>8} {sess_s:>5} {p_best_s:>8} {range_s:>16}  {ev.status}"
         )
     print("\n" + report.recommendation_text)
 
@@ -112,6 +128,21 @@ def main(argv: Optional[list[str]] = None) -> int:
         settings.iperf3.repetitions = args.repetitions
     if args.ping_target:
         settings.ping.target = args.ping_target
+
+    if args.train:
+        try:
+            model = train_model(load_raw_measurements(settings.raw_csv_path))
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        path = save_model(model, settings.model_path)
+        print(
+            f"Trained on {model.training_sessions} sessions at {model.training_positions} positions: "
+            f"session noise sigma = {model.session_sigma_log:.3f} (ln Mbps), "
+            f"80% range held-out coverage = {model.interval_coverage_pct:.1f}%."
+        )
+        print(f"Saved model to {path}")
+        return 0
 
     hs = check_hotspot_status()
     print(f"Hotspot status: {hs.state} — {hs.summary}")
@@ -145,6 +176,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         required_repetitions=settings.iperf3.repetitions,
         layout=layout,
     )
+    model = load_model(settings.model_path)
+    if model is None:
+        print(f"Note: no usable trained model at {settings.model_path}; run --train to add P(best) and ranges.")
+    else:
+        apply_model(report, records, model)
     _print_report(report)
     append_processed_summary(settings.summary_csv_path, report.ranked_positions)
 

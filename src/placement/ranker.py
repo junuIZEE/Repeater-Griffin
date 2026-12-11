@@ -56,6 +56,11 @@ class PositionEvaluation:
     distance_from_router_m: Optional[float] = None
     direction_from_router: str = ""
     walls_to_router: Optional[int] = None
+    # Filled by placement.model.apply_model when a trained model is available.
+    session_count: int = 0
+    p_best: Optional[float] = None
+    predicted_low_mbps: Optional[float] = None
+    predicted_high_mbps: Optional[float] = None
 
 
 @dataclass
