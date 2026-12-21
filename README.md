@@ -16,6 +16,8 @@ Rather than relying on upstream RSSI alone, Repeater Griffin measures TCP upload
 repeater-griffin/
 ├── README.md
 ├── requirements.txt
+├── start_dashboard.bat
+├── start_server.bat
 ├── .gitignore
 ├── config/
 │   ├── positions.json
@@ -30,6 +32,7 @@ repeater-griffin/
 │   │   ├── throughput.py
 │   │   ├── latency.py
 │   │   ├── packet_loss.py
+│   │   ├── precheck.py
 │   │   └── runner.py
 │   ├── placement/
 │   │   ├── __init__.py
@@ -46,6 +49,7 @@ repeater-griffin/
 │   └── utils/
 │       ├── __init__.py
 │       ├── config.py
+│       ├── eta.py
 │       ├── logger.py
 │       └── positions.py
 ├── tests/
@@ -53,7 +57,8 @@ repeater-griffin/
 │   ├── test_throughput.py
 │   ├── test_latency.py
 │   ├── test_ranker.py
-│   └── test_model.py
+│   ├── test_model.py
+│   └── test_frontend_helpers.py
 ├── data/
 │   ├── raw/
 │   └── processed/
@@ -128,11 +133,27 @@ Edit `config/settings.json` before starting experiments:
 }
 ```
 
+### Friendly position names (optional)
+
+Add a `name` to any position in `config/positions.json` and the CLI table, dashboard, recommendation text and
+charts show it as `P3 (hallway shelf)`. Positions without a name show just the ID; the CSV always stores IDs.
+
+```json
+"P3": { "distance_m": 3.3, "direction": "E", "walls_to_router": 0, "walls_to_client": 1, "name": "hallway shelf" }
+```
+
 ---
 
 ## Exact Commands to Run
 
-### 1. Start the `iperf3` Server (Ethernet-Connected Machine)
+### One-click launchers (Windows)
+
+- **Repeater laptop:** double-click `start_server.bat`. It runs `iperf3 -s -p 5201` and stays open; close the
+  window to stop the server. Allow iperf3 through Windows Firewall when asked.
+- **Client laptop:** double-click `start_dashboard.bat`. It opens the dashboard from the repo folder (using
+  `.venv` if present, otherwise `python` on PATH).
+
+### 1. Start the `iperf3` Server
 
 Using the helper script:
 ```powershell
@@ -149,12 +170,52 @@ iperf3 -s -p 5201
 python src/main.py
 ```
 
+The dashboard opens with a **result card**: the recommended (or leading) position, its P(best), the 80% range
+to expect, and what to do next ("Measure P4 next (not tested yet)", "Measure P2 next", "Too close to call",
+"Done: place the repeater at P1"). Below it, three steps: **1. Check connection** (a ping plus a 2 s iperf3
+probe), **2. Place the repeater** (the suggested position is preselected), **3. Measure** (progress, time left,
+Cancel; the PC beeps when the session ends). Tabs hold the ranking table, the last session, the charts, setup
+(test settings, this PC's hotspot status, data actions such as Archive & Start Fresh) and the activity log.
+All throughput figures are for the hotspot link (repeater → client).
+
+The **Data file** bar under the header shows the full path of the CSV that new sessions are appended to.
+**New Session File…** starts a fresh CSV (use one per setup, e.g. after moving or changing the router);
+**Open Data File…** switches to an existing one to continue it. Existing rows are never overwritten, and the
+choice is saved to `config/settings.json`.
+
+### 2b. Web Dashboard (recorded data, Windows or Linux)
+
+A React + shadcn/ui view of the same ranking and model, for presenting recorded data. It only reads: no
+measurements are started and no file is written.
+
+```powershell
+python scripts/web_dashboard.py        # or double-click start_web_dashboard.bat / run ./start_web_dashboard.sh
+```
+
+It opens `http://127.0.0.1:8765` in the browser and ranks `data/raw/raw_measurements.csv`. **Open CSV…** ranks
+any other raw CSV in place, without copying or changing it. Tabs: **Map** (router, client and every position by
+compass direction; log or true distance; drag to pan, scroll to zoom, click a spot for its numbers),
+**Ranking**, **Charts**, **Details**. Running it needs only Python: the built UI is in `web/dist`. Node.js is
+needed only to change the UI: `cd web && npm install && npm run build` (or `npm run dev` with the Python
+server running, for live reload).
+
 ### 3. Optional CLI Runner (Headless Experiments / Offline Re-Ranking)
+
+Guided round: walks through `placement.candidate_positions` ("Move the repeater to P3, then press Enter
+(s = skip, q = quit)"), measures each, and prints the updated ranking plus what to measure next:
+```powershell
+python scripts/run_client.py --round
+```
 
 Run measurements for a single candidate position:
 ```powershell
 python scripts/run_client.py --position P1 --server 192.168.1.100
 ```
+
+Every measurement starts with a connection pre-check (ping plus a 2 s iperf3 probe, nothing written to the CSV).
+If the iperf3 server is not running or not reachable it stops with a plain message, for example
+"No iperf3 server at 192.168.137.1:5201. Start it on the repeater laptop (start_server.bat)". The CLI prints the
+time left during a session and beeps when it ends.
 
 Recompute placement rankings and regenerate graphs from existing CSV measurements:
 ```powershell
@@ -195,6 +256,8 @@ session bottleneck `min(median upload, median download)` varies from one session
   position's score with standard error `sigma / sqrt(sessions)`).
 - **Next 80% range**: bottleneck throughput a new session at that position should deliver.
 - A recommendation sentence that flags positions too close to call (P(best) ≥ 5%) and asks for re-measurement.
+- Guidance: "Measure P2 next" (the contender with the fewest sessions) while undecided, and
+  "Done: place the repeater at P1" once the leader's P(best) reaches 95%.
 
 Trained on the bundled sample data (198 sessions, 10 positions): `sigma = 0.246`, and the 80% range covers 79.8%
 of held-out sessions. Prediction: **P1 (5.2 m South) is the best placement with ~100% probability; a new session
@@ -208,5 +271,7 @@ leave-one-position-out validation it was barely better than guessing the average
 
 ## Documentation
 
+- [Explained: how it works and how to use it](docs/explainer.md)
+- [Guide (PDF): the algorithms and a usage guide](docs/Repeater-Griffin-Guide.pdf)
 - [System Architecture](docs/architecture.md)
 - [Experiment Setup & Protocol](docs/experiment_setup.md)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -60,6 +61,7 @@ class CandidateGeometry:
     label: str = ""
     distance_to_router_m: float = 0.0
     distance_to_client_m: float = 0.0
+    name: str = ""  # optional friendly name, e.g. "hallway shelf"
 
 
 @dataclass
@@ -184,9 +186,23 @@ def load_floorplan_layout(path: Optional[Path] = None) -> FloorplanLayout:
             label=str(p_raw.get("label", f"{pos_id} ({dist_r:.1f}m {COMPASS_FULL_NAMES[dir_code]})")),
             distance_to_router_m=dist_r,
             distance_to_client_m=euclidean_distance(client.x_m, client.y_m, x_m, y_m),
+            name=str(p_raw.get("name", "")).strip(),
         )
 
     return FloorplanLayout(router=router, client=client, positions=positions)
+
+
+def position_names(layout: FloorplanLayout) -> dict[str, str]:
+    """Display label per position ID: "P3 (hallway shelf)" when named. Unnamed IDs are left out."""
+    return {pid: f"{pid} ({geom.name})" for pid, geom in layout.positions.items() if geom.name}
+
+
+def label_positions(text: str, names: dict[str, str]) -> str:
+    """Replace whole-word position IDs in text with their display labels (P1 never matches inside P10)."""
+    if not names:
+        return text
+    pattern = "|".join(re.escape(pid) for pid in sorted(names, key=len, reverse=True))
+    return re.sub(rf"(?<!\w)({pattern})(?!\w)", lambda m: names[m.group(1)], text)
 
 
 def save_position_geometry(
@@ -212,6 +228,7 @@ def save_position_geometry(
 
     code = normalize_direction(direction)
     clean_dist = round(max(0.2, float(distance_m)), 2)
+    old_name = str(positions_dict.get(position_id, {}).get("name", "")).strip()
     positions_dict[position_id] = {
         "distance_m": clean_dist,
         "direction": code,
@@ -219,6 +236,8 @@ def save_position_geometry(
         "walls_to_client": max(0, int(walls_to_client)),
         "label": f"{position_id} ({clean_dist}m {COMPASS_FULL_NAMES[code]})",
     }
+    if old_name:  # the friendly name is set by hand in positions.json; keep it
+        positions_dict[position_id]["name"] = old_name
 
     with target.open("w", encoding="utf-8") as handle:
         json.dump(raw, handle, indent=2)
@@ -240,4 +259,5 @@ def save_position_geometry(
         distance_to_client_m=euclidean_distance(
             float(c_raw.get("x_m", 0.0)), float(c_raw.get("y_m", 12.0)), x_m, y_m
         ),
+        name=old_name,
     )

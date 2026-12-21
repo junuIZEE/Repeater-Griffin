@@ -7,8 +7,11 @@ from tkinter import messagebox, scrolledtext, ttk
 from typing import Callable, Optional, Sequence
 
 from hotspot.manager import HotspotStatus
+from placement.model import DONE_MIN_P_BEST, next_step
 from placement.ranker import PlacementReport
-from utils.positions import COMPASS_OPTIONS
+from utils.positions import COMPASS_OPTIONS, label_positions
+
+HOTSPOT_LINK = "hotspot link (repeater → client)"
 
 
 def _bind_dynamic_wrap(label: ttk.Label, parent: tk.Widget, padding: int = 24) -> None:
@@ -117,7 +120,7 @@ class HotspotStatusFrame(ttk.LabelFrame):
         on_refresh: Optional[Callable[[], None]] = None,
         on_open_settings: Optional[Callable[[], None]] = None,
     ) -> None:
-        super().__init__(parent, text="Windows Mobile Hotspot Status", padding=8)
+        super().__init__(parent, text="This PC's Mobile Hotspot (matters only on the repeater laptop)", padding=8)
         self._on_refresh = on_refresh
         self._on_open_settings = on_open_settings
         self._instructions = ""
@@ -166,8 +169,16 @@ class HotspotStatusFrame(ttk.LabelFrame):
 
     def update_status(self, status: HotspotStatus) -> None:
         self._instructions = status.instructions
-        state_display = status.state.replace("_", " ").title()
-        self.state_var.set(f"Hotspot State: {state_display}")
+        if status.state != "enabled":
+            # This app normally runs on the client, which never hosts the hotspot: not an error.
+            self.state_var.set(
+                "This PC is not hosting a hotspot (normal on the client laptop)."
+                if status.state in ("disabled", "unsupported_os")
+                else f"This PC's hotspot state: {status.state.replace('_', ' ')}."
+            )
+            self.detail_var.set(f"Detail: {status.summary}")
+            return
+        self.state_var.set("This PC is hosting the Mobile Hotspot.")
 
         adapter_text = ""
         if status.hotspot_adapter is not None:
@@ -180,27 +191,19 @@ class HotspotStatusFrame(ttk.LabelFrame):
 
 
 class MeasurementControlFrame(ttk.LabelFrame):
-    """Candidate position selection, action buttons, and progress bar."""
+    """Step-by-step flow: check the connection, pick a position, measure (progress, ETA, cancel)."""
 
     def __init__(
         self,
         parent: tk.Widget,
         positions: Sequence[str],
+        on_check: Optional[Callable[[], None]] = None,
         on_start: Optional[Callable[[], None]] = None,
         on_cancel: Optional[Callable[[], None]] = None,
         on_mark_disconnected: Optional[Callable[[], None]] = None,
-        on_reload_csv: Optional[Callable[[], None]] = None,
-        on_save_graphs: Optional[Callable[[], None]] = None,
-        on_reset_csv: Optional[Callable[[], None]] = None,
         on_position_selected: Optional[Callable[[str], None]] = None,
     ) -> None:
-        super().__init__(parent, text="Experiment Control", padding=8)
-        self._on_start = on_start
-        self._on_cancel = on_cancel
-        self._on_mark_disconnected = on_mark_disconnected
-        self._on_reload_csv = on_reload_csv
-        self._on_save_graphs = on_save_graphs
-        self._on_reset_csv = on_reset_csv
+        super().__init__(parent, text="Measure a position", padding=8)
         self._on_position_selected = on_position_selected
 
         self.position_var = tk.StringVar(value=positions[0] if positions else "P1")
@@ -209,110 +212,59 @@ class MeasurementControlFrame(ttk.LabelFrame):
         self.walls_var = tk.StringVar(value="0")
         self.progress_var = tk.DoubleVar(value=0.0)
         self.status_var = tk.StringVar(value="Idle — ready to measure.")
+        self.check_var = tk.StringVar(value="Not checked yet. Start Measurement also checks first.")
+        self.suggestion_var = tk.StringVar(value="")
+        bold = ("Segoe UI", 10, "bold")
 
-        # Row 1: Measurement execution controls
-        run_row = ttk.Frame(self)
-        run_row.pack(fill="x", expand=True)
+        # Step 1: connection pre-check
+        row1 = ttk.Frame(self)
+        row1.pack(fill="x")
+        ttk.Label(row1, text="1. Check connection", font=bold, width=22).pack(side="left")
+        self.check_btn = ttk.Button(row1, text="Check Connection", command=lambda: _call(on_check))
+        self.check_btn.pack(side="left", padx=(0, 8))
+        check_lbl = ttk.Label(row1, textvariable=self.check_var, wraplength=600)
+        check_lbl.pack(side="left", fill="x", expand=True)
 
-        ttk.Label(run_row, text="Position:").pack(side="left", padx=(0, 4))
+        # Step 2: position
+        row2 = ttk.Frame(self)
+        row2.pack(fill="x", pady=(6, 0))
+        ttk.Label(row2, text="2. Place repeater at", font=bold, width=22).pack(side="left")
         self.position_combo = ttk.Combobox(
-            run_row,
-            textvariable=self.position_var,
-            values=list(positions),
-            width=6,
+            row2, textvariable=self.position_var, values=list(positions), width=6
         )
         self.position_combo.pack(side="left", padx=(0, 8))
         self.position_combo.bind("<<ComboboxSelected>>", self._handle_pos_change)
-
-        ttk.Label(run_row, text="Dist (m):").pack(side="left", padx=(0, 3))
-        self.distance_entry = ttk.Entry(run_row, textvariable=self.distance_var, width=6)
+        ttk.Label(row2, text="Dist (m):").pack(side="left", padx=(0, 3))
+        self.distance_entry = ttk.Entry(row2, textvariable=self.distance_var, width=6)
         self.distance_entry.pack(side="left", padx=(0, 8))
-
-        ttk.Label(run_row, text="Dir:").pack(side="left", padx=(0, 3))
+        ttk.Label(row2, text="Dir:").pack(side="left", padx=(0, 3))
         self.direction_combo = ttk.Combobox(
-            run_row,
-            textvariable=self.direction_var,
-            values=list(COMPASS_OPTIONS),
-            width=4,
-            state="readonly",
+            row2, textvariable=self.direction_var, values=list(COMPASS_OPTIONS), width=4, state="readonly"
         )
         self.direction_combo.pack(side="left", padx=(0, 8))
-
-        ttk.Label(run_row, text="Walls:").pack(side="left", padx=(0, 3))
-        self.walls_entry = ttk.Entry(run_row, textvariable=self.walls_var, width=4)
+        ttk.Label(row2, text="Walls:").pack(side="left", padx=(0, 3))
+        self.walls_entry = ttk.Entry(row2, textvariable=self.walls_var, width=4)
         self.walls_entry.pack(side="left", padx=(0, 10))
+        ttk.Label(row2, textvariable=self.suggestion_var, foreground="#1a5fb4").pack(side="left")
 
-        self.start_btn = ttk.Button(
-            run_row, text="Start Measurement", command=self._handle_start
-        )
-        self.start_btn.pack(side="left", padx=3)
-
-        self.cancel_btn = ttk.Button(
-            run_row, text="Cancel", command=self._handle_cancel, state="disabled"
-        )
+        # Step 3: measure
+        row3 = ttk.Frame(self)
+        row3.pack(fill="x", pady=(6, 0))
+        ttk.Label(row3, text="3. Measure", font=bold, width=22).pack(side="left")
+        self.start_btn = ttk.Button(row3, text="Start Measurement", command=lambda: _call(on_start))
+        self.start_btn.pack(side="left", padx=(0, 3))
+        self.cancel_btn = ttk.Button(row3, text="Cancel", command=lambda: _call(on_cancel), state="disabled")
         self.cancel_btn.pack(side="left", padx=3)
-
         self.disconnected_btn = ttk.Button(
-            run_row,
-            text="Mark Unavailable / Disconnected",
-            command=self._handle_disconnected,
+            row3, text="Mark Unavailable / Disconnected", command=lambda: _call(on_mark_disconnected)
         )
         self.disconnected_btn.pack(side="left", padx=3)
 
-        # Row 2: Data & graph utility actions (kept separate so labels never clip)
-        data_row = ttk.Frame(self)
-        data_row.pack(fill="x", expand=True, pady=(6, 0))
-
-        self.reset_btn = ttk.Button(
-            data_row, text="Archive & Start Fresh", command=self._handle_reset_csv
-        )
-        self.reset_btn.pack(side="right", padx=3)
-
-        ttk.Button(
-            data_row, text="Load CSV & Re-Rank", command=self._handle_reload
-        ).pack(side="right", padx=3)
-
-        ttk.Button(
-            data_row, text="Save Graphs", command=self._handle_save_graphs
-        ).pack(side="right", padx=3)
-
-        # Row 3: Progress bar + status
-        prog_row = ttk.Frame(self)
-        prog_row.pack(fill="x", expand=True, pady=(6, 0))
         self.progress_bar = ttk.Progressbar(
-            prog_row,
-            variable=self.progress_var,
-            maximum=100.0,
-            mode="determinate",
+            self, variable=self.progress_var, maximum=100.0, mode="determinate"
         )
-        self.progress_bar.pack(side="left", fill="x", expand=True, padx=(0, 10))
-        ttk.Label(prog_row, textvariable=self.status_var, width=44, anchor="e").pack(
-            side="right"
-        )
-
-    def _handle_start(self) -> None:
-        if self._on_start is not None:
-            self._on_start()
-
-    def _handle_cancel(self) -> None:
-        if self._on_cancel is not None:
-            self._on_cancel()
-
-    def _handle_disconnected(self) -> None:
-        if self._on_mark_disconnected is not None:
-            self._on_mark_disconnected()
-
-    def _handle_reload(self) -> None:
-        if self._on_reload_csv is not None:
-            self._on_reload_csv()
-
-    def _handle_save_graphs(self) -> None:
-        if self._on_save_graphs is not None:
-            self._on_save_graphs()
-
-    def _handle_reset_csv(self) -> None:
-        if self._on_reset_csv is not None:
-            self._on_reset_csv()
+        self.progress_bar.pack(fill="x", pady=(8, 2))
+        ttk.Label(self, textvariable=self.status_var).pack(anchor="w")
 
     def _handle_pos_change(self, _event: tk.Event) -> None:  # type: ignore[type-arg]
         if self._on_position_selected is not None:
@@ -324,16 +276,20 @@ class MeasurementControlFrame(ttk.LabelFrame):
         self.walls_var.set(str(walls))
 
     def set_running(self, running: bool) -> None:
-        self.start_btn.config(state="disabled" if running else "normal")
-        self.disconnected_btn.config(state="disabled" if running else "normal")
-        self.reset_btn.config(state="disabled" if running else "normal")
-        self.position_combo.config(state="disabled" if running else "normal")
+        state = "disabled" if running else "normal"
+        for widget in (self.check_btn, self.start_btn, self.disconnected_btn, self.position_combo):
+            widget.config(state=state)
         self.cancel_btn.config(state="normal" if running else "disabled")
 
     def update_progress(self, step: int, total: int, message: str) -> None:
         pct = (step / total) * 100.0 if total > 0 else 0.0
         self.progress_var.set(min(100.0, max(0.0, pct)))
         self.status_var.set(message)
+
+
+def _call(callback: Optional[Callable[[], None]]) -> None:
+    if callback is not None:
+        callback()
 
 
 class LatestResultsFrame(ttk.LabelFrame):
@@ -399,88 +355,152 @@ class LatestResultsFrame(ttk.LabelFrame):
         )
 
 
-class RankingTableFrame(ttk.LabelFrame):
-    """Placement ranking table and best-tested-position recommendation banner."""
+def result_card_text(
+    report: Optional[PlacementReport],
+    names: dict[str, str],
+    candidates: Sequence[str],
+) -> tuple[str, str, str, Optional[str]]:
+    """(headline, details, guidance, position to measure next) for the result card.
+
+    Never calls the leader "the best" unless the model is confident; untested candidates come first.
+    """
+    label = lambda pid: names.get(pid, pid)  # noqa: E731
+    tested = set(report.tested_positions) if report is not None else set()
+    untested = [pid for pid in candidates if pid not in tested]
+    coverage = f"Tested {len(candidates) - len(untested)} of {len(candidates)} candidate positions" + (
+        f"; not yet: {', '.join(label(p) for p in untested)}." if untested else "."
+    )
+    if untested:
+        suggestion: Optional[str] = untested[0]
+        guidance = f"Measure {label(untested[0])} next (not tested yet)."
+    else:
+        suggestion, guidance = None, ""
+
+    best = report.best_position if report is not None else None
+    if best is None:
+        return (
+            "No result yet",
+            f"Measure positions to see which one gives the fastest {HOTSPOT_LINK}. {coverage}",
+            guidance or "Check the connection, then measure a position.",
+            suggestion,
+        )
+    if best.p_best is None:  # no usable trained model
+        return (
+            f"Top-ranked so far: {label(best.candidate_position)}",
+            f"Bottleneck {best.score_mbps:.0f} Mbps on the {HOTSPOT_LINK}. {coverage}",
+            "No trained model; run training to add P(best) and ranges."
+            + (f" {guidance}" if guidance else ""),
+            suggestion,
+        )
+
+    leader = max((ev for ev in report.ranked_positions if ev.p_best is not None), key=lambda ev: ev.p_best)
+    if leader.p_best < DONE_MIN_P_BEST:
+        headline = f"Not decided yet. Leading: {label(leader.candidate_position)}"
+    elif untested:
+        headline = f"Best of the tested positions: {label(leader.candidate_position)}"
+    else:
+        headline = f"Place the repeater at {label(leader.candidate_position)}"
+    details = (
+        f"P(best) {leader.p_best:.0%} · next session expected "
+        f"{leader.predicted_low_mbps:.0f}–{leader.predicted_high_mbps:.0f} Mbps (80% range) "
+        f"on the {HOTSPOT_LINK} · {leader.session_count} session(s). {coverage}"
+    )
+    if not untested:
+        suggestion, model_guidance = next_step(report)
+        guidance = label_positions(model_guidance, names)
+    if "Too close to call" in report.recommendation_text:
+        guidance = f"Too close to call. {guidance}"
+    return headline, details, guidance, suggestion
+
+
+class ResultCardFrame(ttk.LabelFrame):
+    """The answer first: recommended position, its P(best), expected range and what to do next."""
 
     def __init__(self, parent: tk.Widget) -> None:
-        super().__init__(parent, text="Placement Ranking & Recommendation", padding=8)
+        super().__init__(parent, text="Result", padding=10)
+        self.headline_var = tk.StringVar(value="No result yet")
+        self.details_var = tk.StringVar(value="")
+        self.guidance_var = tk.StringVar(value="")
+        self.full_text_var = tk.StringVar(value="")
 
-        self.best_var = tk.StringVar(
-            value="Best Tested Position: Pending measurements."
-        )
-        self.best_label = ttk.Label(
-            self,
-            textvariable=self.best_var,
-            font=("Segoe UI", 10, "bold"),
-            wraplength=780,
-        )
-        self.best_label.pack(anchor="w", pady=(0, 6))
-        _bind_dynamic_wrap(self.best_label, self)
+        ttk.Label(self, textvariable=self.headline_var, font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        labels = []
+        for var, font, color in (
+            (self.details_var, ("Segoe UI", 10), ""),
+            (self.guidance_var, ("Segoe UI", 11, "bold"), "#1a5fb4"),
+            (self.full_text_var, ("Segoe UI", 8), "#555555"),
+        ):
+            lbl = ttk.Label(self, textvariable=var, font=font, foreground=color, wraplength=780)
+            lbl.pack(anchor="w", pady=(4, 0))
+            _bind_dynamic_wrap(lbl, self)
+            labels.append(lbl)
+        self._guidance_label = labels[1]
+
+    def update_card(
+        self, headline: str, details: str, guidance: str, full_text: str = ""
+    ) -> None:
+        self.headline_var.set(headline)
+        self.details_var.set(details)
+        self.guidance_var.set(guidance)
+        self._guidance_label.configure(foreground="#c01c28" if "Too close to call" in guidance else "#1a5fb4")
+        self.full_text_var.set(full_text)
+
+
+class RankingTableFrame(ttk.LabelFrame):
+    """Placement ranking table with the model's P(best) and 80% range per position."""
+
+    def __init__(self, parent: tk.Widget) -> None:
+        super().__init__(parent, text=f"Placement Ranking (Mbps on the {HOTSPOT_LINK})", padding=8)
 
         columns = (
             "rank",
             "position",
-            "distance_m",
-            "direction",
-            "walls",
+            "sessions",
             "median_up",
             "median_down",
             "score",
+            "p_best",
+            "range",
             "median_rtt",
-            "packet_loss",
-            "runs",
-            "status",
             "notes",
         )
         headings = {
-            "rank": ("Rank", 48, "center"),
-            "position": ("Pos", 50, "center"),
-            "distance_m": ("Dist (m)", 68, "center"),
-            "direction": ("Dir", 50, "center"),
-            "walls": ("Walls", 50, "center"),
-            "median_up": ("Med Up (Mbps)", 100, "center"),
-            "median_down": ("Med Down (Mbps)", 110, "center"),
-            "score": ("Score (Mbps)", 95, "center"),
-            "median_rtt": ("Med RTT (ms)", 90, "center"),
-            "packet_loss": ("Loss (%)", 70, "center"),
-            "runs": ("Up/Down/Ping", 90, "center"),
-            "status": ("Status", 85, "center"),
-            "notes": ("Notes", 240, "w"),
+            "rank": ("Rank", 50, "center"),
+            "position": ("Position", 160, "w"),
+            "sessions": ("Sessions", 80, "center"),
+            "median_up": ("Med Up", 80, "center"),
+            "median_down": ("Med Down", 100, "center"),
+            "score": ("Bottleneck", 105, "center"),
+            "p_best": ("P(best)", 75, "center"),
+            "range": ("80% range", 105, "center"),
+            "median_rtt": ("RTT (ms)", 80, "center"),
+            "notes": ("Notes", 300, "w"),
         }
-        self.tree = create_scrolled_treeview(self, columns, headings, height=6)
+        self.tree = create_scrolled_treeview(self, columns, headings, height=10)
 
     def clear(self) -> None:
-        self.best_var.set("Best Tested Position: Pending measurements.")
         for item in self.tree.get_children():
             self.tree.delete(item)
 
-    def update_report(self, report: PlacementReport) -> None:
-        self.best_var.set(report.recommendation_text)
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-
+    def update_report(self, report: PlacementReport, names: Optional[dict[str, str]] = None) -> None:
+        self.clear()
+        names = names or {}
         for ev in report.ranked_positions:
+            has_range = ev.predicted_low_mbps is not None and ev.predicted_high_mbps is not None
             self.tree.insert(
                 "",
                 "end",
                 values=(
                     f"#{ev.rank}" if ev.rank is not None else "-",
-                    ev.candidate_position,
-                    f"{ev.distance_from_router_m:.1f}"
-                    if ev.distance_from_router_m is not None
-                    else "-",
-                    ev.direction_from_router or "-",
-                    str(ev.walls_to_router) if ev.walls_to_router is not None else "-",
-                    f"{ev.median_upload_mbps:.2f}" if ev.median_upload_mbps is not None else "-",
-                    f"{ev.median_download_mbps:.2f}" if ev.median_download_mbps is not None else "-",
-                    f"{ev.score_mbps:.2f}" if ev.score_mbps is not None else "-",
+                    names.get(ev.candidate_position, ev.candidate_position),
+                    str(ev.session_count) if ev.session_count else "-",
+                    f"{ev.median_upload_mbps:.1f}" if ev.median_upload_mbps is not None else "-",
+                    f"{ev.median_download_mbps:.1f}" if ev.median_download_mbps is not None else "-",
+                    f"{ev.score_mbps:.1f}" if ev.score_mbps is not None else "-",
+                    f"{ev.p_best:.0%}" if ev.p_best is not None else "-",
+                    f"{ev.predicted_low_mbps:.0f}–{ev.predicted_high_mbps:.0f}" if has_range else "-",
                     f"{ev.median_rtt_ms:.2f}" if ev.median_rtt_ms is not None else "-",
-                    f"{ev.median_packet_loss_pct:.2f}"
-                    if ev.median_packet_loss_pct is not None
-                    else "-",
-                    f"{ev.upload_run_count}/{ev.download_run_count}/{ev.ping_run_count}",
-                    ev.status,
-                    ev.notes,
+                    ev.notes if ev.is_available else f"Unavailable. {ev.notes}",
                 ),
             )
 

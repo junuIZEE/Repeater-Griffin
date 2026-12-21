@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Sequence
 
-from placement.ranker import PlacementReport
+from placement.ranker import PlacementReport, PositionEvaluation
 from storage.csv_handler import RawMeasurementRecord
 from utils.logger import get_logger
 
@@ -26,6 +26,7 @@ logger = get_logger(__name__)
 
 Z_80 = 1.2815515655446004  # standard-normal quantile for a two-sided 80% range
 CONTENDER_MIN_P_BEST = 0.05
+DONE_MIN_P_BEST = 0.95  # leader's P(best) at which more sessions are no longer worth it
 MONTE_CARLO_DRAWS = 4000
 # Sessions beyond the first at each position. With fewer, sigma is too noisy to trust:
 # 3 sessions of the sample's P1 gave 0.135 instead of 0.246, inflating P(best) from 85% to 99%.
@@ -166,4 +167,24 @@ def apply_model(
     if contenders:
         peers = ", ".join(f"{ev.candidate_position} ({ev.p_best:.0%})" for ev in contenders)
         text += f" Too close to call against {peers}: measure these positions again to separate them."
-    report.recommendation_text = f"{report.recommendation_text} {text}"
+    report.recommendation_text = f"{report.recommendation_text} {text} {next_step(report)[1]}"
+
+
+def next_step(report: PlacementReport) -> tuple[Optional[str], str]:
+    """(position to measure next or None when decided, guidance sentence). Needs apply_model first."""
+    scored: list[PositionEvaluation] = sorted(
+        (ev for ev in report.ranked_positions if ev.p_best is not None),
+        key=lambda ev: ev.p_best,
+        reverse=True,
+    )
+    if not scored:
+        return None, ""
+    leader = scored[0]
+    if leader.p_best >= DONE_MIN_P_BEST:
+        return None, f"Done: place the repeater at {leader.candidate_position}."
+    contenders = [ev for ev in scored if ev.p_best >= CONTENDER_MIN_P_BEST]
+    if len(contenders) < 2:  # leader below 95% but the rest is spread thin: separate it from the runner-up
+        contenders = scored[:2]
+    # Another session of the least-measured contender shrinks the uncertainty the most.
+    pick = min(contenders, key=lambda ev: ev.session_count)
+    return pick.candidate_position, f"Measure {pick.candidate_position} next."
