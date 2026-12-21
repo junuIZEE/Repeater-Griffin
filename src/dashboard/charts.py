@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Optional
 
 from placement.ranker import PlacementReport, PositionEvaluation
 from utils.logger import get_logger
+from utils.positions import position_names
 
 if TYPE_CHECKING:
     from utils.positions import FloorplanLayout
@@ -41,8 +42,10 @@ def _ordered_for_charts(report: PlacementReport) -> list[PositionEvaluation]:
     return sorted(report.ranked_positions, key=_natural_pos_key)
 
 
-def _format_pos_label(pos: PositionEvaluation, prefix: str = "") -> str:
-    head = f"{prefix}{pos.candidate_position}".strip()
+def _format_pos_label(
+    pos: PositionEvaluation, prefix: str = "", names: Optional[dict[str, str]] = None
+) -> str:
+    head = f"{prefix}{(names or {}).get(pos.candidate_position, pos.candidate_position)}".strip()
     if pos.distance_from_router_m is not None and pos.direction_from_router:
         return f"{head}\n({pos.distance_from_router_m:.1f}m {pos.direction_from_router})"
     return head
@@ -62,6 +65,7 @@ def build_throughput_figure(
     report: PlacementReport,
     direction: str = "upload",
     figsize: tuple[float, float] = (7.0, 4.2),
+    names: Optional[dict[str, str]] = None,
 ) -> Figure:
     """Create a Matplotlib Figure comparing median upload or download throughput."""
     if not MATPLOTLIB_AVAILABLE:
@@ -72,7 +76,7 @@ def build_throughput_figure(
         raise ValueError(f"Unsupported chart direction: {direction}")
 
     positions = _ordered_for_charts(report)
-    labels = [_format_pos_label(p) for p in positions]
+    labels = [_format_pos_label(p, names=names) for p in positions]
     values = [
         (p.median_upload_mbps if normalized == "upload" else p.median_download_mbps) or 0.0
         for p in positions
@@ -120,7 +124,11 @@ def build_throughput_figure(
             )
 
     title_dir = "Upload" if normalized == "upload" else "Download"
-    ax.set_title(f"Median {title_dir} Throughput by Candidate Position", fontsize=12, pad=12)
+    ax.set_title(
+        f"Median {title_dir} Throughput by Candidate Position (hotspot link, repeater → client)",
+        fontsize=11,
+        pad=12,
+    )
     ax.set_xlabel("Candidate Position", fontsize=10)
     ax.set_ylabel("Throughput (Mbps)", fontsize=10)
     ax.grid(axis="y", linestyle="--", alpha=0.4)
@@ -141,13 +149,14 @@ def build_throughput_figure(
 def build_rtt_figure(
     report: PlacementReport,
     figsize: tuple[float, float] = (7.0, 4.2),
+    names: Optional[dict[str, str]] = None,
 ) -> Figure:
     """Create a Matplotlib Figure comparing median RTT (ms) and packet loss."""
     if not MATPLOTLIB_AVAILABLE:
         raise RuntimeError("matplotlib is not installed. Install it via 'pip install matplotlib'.")
 
     positions = _ordered_for_charts(report)
-    labels = [_format_pos_label(p) for p in positions]
+    labels = [_format_pos_label(p, names=names) for p in positions]
     rtts = [p.median_rtt_ms if p.median_rtt_ms is not None else 0.0 for p in positions]
     has_rtt = [p.median_rtt_ms is not None for p in positions]
 
@@ -208,6 +217,7 @@ def build_rtt_figure(
 def build_ranking_figure(
     report: PlacementReport,
     figsize: tuple[float, float] = (7.0, 4.2),
+    names: Optional[dict[str, str]] = None,
 ) -> Figure:
     """Create a Matplotlib Figure showing ranked bottleneck scores across tested positions."""
     if not MATPLOTLIB_AVAILABLE:
@@ -215,7 +225,7 @@ def build_ranking_figure(
 
     ordered = list(report.ranked_positions)
     labels = [
-        _format_pos_label(p, prefix=f"#{p.rank} " if p.rank is not None else "N/A ")
+        _format_pos_label(p, prefix=f"#{p.rank} " if p.rank is not None else "N/A ", names=names)
         for p in ordered
     ]
     scores = [p.score_mbps if (p.is_available and p.score_mbps is not None) else 0.0 for p in ordered]
@@ -267,7 +277,7 @@ def build_ranking_figure(
         pad=12,
     )
     ax.set_xlabel("Tested Candidate Position (Ranked Best to Worst)", fontsize=10)
-    ax.set_ylabel("Ranking Score (Mbps)", fontsize=10)
+    ax.set_ylabel("Bottleneck, hotspot link (Mbps)", fontsize=10)
     ax.grid(axis="y", linestyle="--", alpha=0.4)
     ax.set_axisbelow(True)
 
@@ -275,7 +285,7 @@ def build_ranking_figure(
     ax.set_ylim(0, max(max_score * 1.25, 5.0))
 
     legend_handles = [
-        Patch(facecolor="#2e7d32", edgecolor="#333333", label="Best Tested Position"),
+        Patch(facecolor="#2e7d32", edgecolor="#333333", label="Top-ranked Position"),
         Patch(facecolor="#4c78a8", edgecolor="#333333", label="Other Available Positions"),
         Patch(facecolor="#bdbdbd", edgecolor="#333333", hatch="//", label="Unavailable"),
     ]
@@ -300,6 +310,7 @@ def build_router_map_figure(
     ax.scatter([rx], [ry], marker="s", s=160, c="#d32f2f", zorder=5, label="Wi-Fi Router (0, 0)")
 
     best_name = report.best_position.candidate_position if report.best_position else None
+    names = position_names(layout)
     xs: list[float] = [rx]
     ys: list[float] = [ry]
 
@@ -314,7 +325,7 @@ def build_router_map_figure(
             ax.scatter(
                 [geom.x_m], [geom.y_m], marker="x", s=110, c="#757575", zorder=4
             )
-            tag = f"{ev.candidate_position} (Unavailable)"
+            tag = f"{names.get(ev.candidate_position, ev.candidate_position)} (Unavailable)"
         elif ev.candidate_position == best_name:
             ax.scatter(
                 [geom.x_m],
@@ -325,10 +336,10 @@ def build_router_map_figure(
                 edgecolors="#000000",
                 linewidths=1.0,
                 zorder=6,
-                label=f"Best Tested ({ev.candidate_position}: {ev.score_mbps:.1f} Mbps)",
+                label=f"Top-ranked ({names.get(ev.candidate_position, ev.candidate_position)}: {ev.score_mbps:.1f} Mbps)",
             )
             tag = (
-                f"#{ev.rank} {ev.candidate_position}\n"
+                f"#{ev.rank} {names.get(ev.candidate_position, ev.candidate_position)}\n"
                 f"{geom.distance_to_router_m:.1f}m {geom.direction} ({ev.score_mbps:.1f} Mbps)"
             )
         else:
@@ -342,7 +353,7 @@ def build_router_map_figure(
                 zorder=4,
             )
             tag = (
-                f"#{ev.rank} {ev.candidate_position}\n"
+                f"#{ev.rank} {names.get(ev.candidate_position, ev.candidate_position)}\n"
                 f"{geom.distance_to_router_m:.1f}m {geom.direction} ({ev.score_mbps:.1f} Mbps)"
             )
 
@@ -386,23 +397,24 @@ def save_all_charts(
     dest_dir = Path(output_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     name_prefix = f"{prefix}_" if prefix else ""
+    names = position_names(layout) if layout is not None else None
 
     chart_specs = {
         "upload": (
             f"{name_prefix}upload_throughput_comparison.png",
-            build_throughput_figure(report, direction="upload", figsize=(10.5, 4.8)),
+            build_throughput_figure(report, direction="upload", figsize=(10.5, 4.8), names=names),
         ),
         "download": (
             f"{name_prefix}download_throughput_comparison.png",
-            build_throughput_figure(report, direction="download", figsize=(10.5, 4.8)),
+            build_throughput_figure(report, direction="download", figsize=(10.5, 4.8), names=names),
         ),
         "rtt": (
             f"{name_prefix}rtt_comparison.png",
-            build_rtt_figure(report, figsize=(10.5, 4.8)),
+            build_rtt_figure(report, figsize=(10.5, 4.8), names=names),
         ),
         "ranking": (
             f"{name_prefix}placement_ranking.png",
-            build_ranking_figure(report, figsize=(10.5, 4.8)),
+            build_ranking_figure(report, figsize=(10.5, 4.8), names=names),
         ),
     }
     if layout is not None:

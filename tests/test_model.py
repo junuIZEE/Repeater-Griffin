@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from placement.model import PlacementModel, apply_model, load_model, save_model, train_model
+from placement.model import PlacementModel, apply_model, load_model, next_step, save_model, train_model
 from placement.ranker import rank_from_raw_records
 from storage.csv_handler import RawMeasurementRecord
 
@@ -91,3 +91,29 @@ def test_apply_model_clear_winner_vs_close_call() -> None:
     assert "P2 has a" in report.recommendation_text
     assert "is the best placement" not in report.recommendation_text
     assert "Too close to call against P1" in report.recommendation_text
+
+
+def test_next_step_guidance_done_vs_measure_least_measured_contender() -> None:
+    model = PlacementModel(0.1, 0, 0, 0.0, "")
+
+    clear = []
+    for i in range(4):
+        clear += _session("P1", f"a{i}", 200.0, 220.0) + _session("P2", f"b{i}", 100.0, 120.0)
+    report = rank_from_raw_records(clear)
+    apply_model(report, clear, model)
+    assert next_step(report) == (None, "Done: place the repeater at P1.")
+    assert report.recommendation_text.endswith("Done: place the repeater at P1.")
+
+    # P1 and P2 are close; P2 has fewer sessions, P3 is far behind and not a contender.
+    close = (
+        _session("P1", "c0", 100.0, 120.0)
+        + _session("P1", "c1", 104.0, 120.0)
+        + _session("P1", "c2", 102.0, 120.0)
+        + _session("P2", "d0", 101.0, 120.0)
+        + _session("P3", "e0", 20.0, 30.0)
+    )
+    report = rank_from_raw_records(close)
+    apply_model(report, close, model)
+    assert next_step(report) == ("P2", "Measure P2 next.")
+    assert "Measure P2 next." in report.recommendation_text
+    assert "Done:" not in report.recommendation_text

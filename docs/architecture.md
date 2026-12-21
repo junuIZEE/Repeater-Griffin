@@ -30,6 +30,8 @@ Because end-to-end client performance depends on **both** the upstream link (Rou
 | `src/measurement/throughput.py` | Runs `iperf3 -c <server> -p <port> -t <duration> -P <streams> -O <omit_sec> -J` (and `-R` for download) via `subprocess.run`, parses JSON, returns `ThroughputResult` in Mbps. |
 | `src/measurement/latency.py` | Executes Windows/POSIX `ping`, extracts per-packet RTTs (`time=XXms`, `time<1ms`), computes median RTT, and classifies timeouts/unreachable hosts. |
 | `src/measurement/packet_loss.py` | Parses ping summary/reply lines to calculate numeric packet-loss percentages and reuses `LatencyResult` so `ping` is never executed twice per trial. |
+| `src/measurement/precheck.py` | Connection pre-check before a session: a 2 s iperf3 probe (plus a ping when it fails) mapped to one plain sentence on what to fix. Writes nothing to the CSV. |
+| `src/utils/eta.py` | Estimated time left in a session from the iperf3/ping settings and the runner's progress steps. |
 | `src/measurement/runner.py` | Coordinates `N` upload runs, `N` download runs, and 1 ping test per candidate position, appending each record immediately to CSV with cancellation and progress callbacks. |
 | `src/storage/csv_handler.py` | Appends raw measurements (`data/raw/raw_measurements.csv`) and processed summaries (`data/processed/placement_summaries.csv`) without overwriting existing records. |
 | `src/placement/model.py` | Trains the session-noise model (`--train`), saves/loads `data/processed/placement_model.json`, and adds P(best), sessions and an 80% next-session throughput range to each ranked position plus the recommendation. |
@@ -60,3 +62,5 @@ For each candidate position $P_i$:
    - P(best) = share of Monte Carlo draws in which $\ln s_i + \mathcal{N}(0, \sigma^2/n_i)$ is the largest.
    - 80% next-session range = $s_i \cdot e^{\pm 1.2816\,\sigma\sqrt{1 + 1/n_i}}$.
 4. Positions other than the recommended one with P(best) ≥ 5% are reported as too close to call.
+5. Guidance: while the leader's P(best) is below 95%, measure next the contender (P(best) ≥ 5%) with the fewest
+   sessions; at 95% or more the recommendation ends with "Done: place the repeater at …".

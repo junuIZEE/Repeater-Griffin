@@ -95,6 +95,16 @@ class AppSettings:
     def raw_csv_path(self) -> Path:
         return self.raw_data_path / self.paths.raw_csv_filename
 
+    def set_raw_csv_path(self, path: Path) -> None:
+        """Record into `path` from now on; stored relative to the project when inside it, so the repo stays portable."""
+        path = Path(path).resolve()
+        try:
+            folder = path.parent.relative_to(self.project_root.resolve()).as_posix() or "."
+        except ValueError:
+            folder = str(path.parent)
+        self.paths.raw_data_dir = folder
+        self.paths.raw_csv_filename = path.name
+
     @property
     def summary_csv_path(self) -> Path:
         return self.processed_data_path / self.paths.summary_csv_filename

@@ -27,3 +27,21 @@ desktop.ini
 *.swp
 *.swo
 
+
+# Node dependencies (web/ and presentation/ each install their own; web/dist stays tracked)
+node_modules/
+
+# Office / LibreOffice lock files left while a deck or sheet is open
+~$*
+.~lock.*#
+
+# Claude Code per-user settings (holds local hooks and permissions)
+.claude/settings.local.json
+
+# Impeccable design-tool cache (its config.json and critique notes are shareable)
+**/.impeccable/hook.cache.json
+
+# Local-only notes, never pushed
+LOCAL_NOTES.md
+CLIENT-END.md
+NEXT-STEP.md
